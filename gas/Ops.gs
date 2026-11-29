@@ -500,8 +500,18 @@ function opsDay_(v) {
 
 /** この受講は今も続いているか（ステータスが席に出るもので、最終日を過ぎていない） */
 function opsLiveEnroll_(e, today) {
-  return !!(e.st && OPS.SEAT_STATUSES.indexOf(e.st.status) !== -1 && !(e.end && e.end < today));
+  return !!(e.st && opsHoldsSeatStatus_(e.st.status, e.st.region, e.start) && !(e.end && e.end < today));
 }
+
+/**
+ * このステータスで席を押さえるか。支払待ち・在籍・休会。
+ * 海外生は「支払待ち」を使わないので、新規・提案中でも受講に開始日が入っていれば押さえる（クラスは決まったがまだ払っていない人）
+ */
+function opsHoldsSeatStatus_(status, region, start) {
+  if (OPS.SEAT_STATUSES.indexOf(status) !== -1) return true;
+  return region === 'intl' && OPS_INTL_DECIDED.indexOf(status) !== -1 && !!start;
+}
+const OPS_INTL_DECIDED = ['新規', '提案中'];
 
 
 /* ======================= 日付（20261019 のような数で比べる） ======================= */
@@ -581,7 +591,7 @@ function opsPlace_(data, month) {
     if (!st) { problems.push({ st: { name: en.name || '（名前なし）', id: en.sid, cls: en.cls }, why: '受講の生徒IDが生徒シートに無い' }); return; }
     // 退会にした生徒も、最終日がこの月の中なら取り消し線で出す（先に退会にしておけるように）
     const leftThisMonth = st.status === '退会' && en.end && en.end >= month.start;
-    if (OPS.SEAT_STATUSES.indexOf(st.status) === -1 && !leftThisMonth) return;
+    if (!opsHoldsSeatStatus_(st.status, st.region, en.start) && !leftThisMonth) return;
     if (!known[en.cls]) { problems.push({ st: Object.assign({}, st, { cls: en.cls }), why: '受講のクラスがクラス一覧に無い' }); return; }
     const slot = slots[en.cls];
     if (!slot) return; // non-active のクラス（見張りメールで別に知らせる）
@@ -591,7 +601,7 @@ function opsPlace_(data, month) {
       st, en,
       leaving: !!(en.end && en.end <= month.end),
       fresh: !!(en.start && en.start >= month.start),
-      unpaid: st.status === '支払待ち' || (st.region === 'intl' && st.status === '在籍' && (!st.paid || st.paid < ref)),
+      unpaid: st.status === '支払待ち' || (st.region === 'intl' && (OPS_INTL_DECIDED.indexOf(st.status) !== -1 || (st.status === '在籍' && (!st.paid || st.paid < ref)))),
       paused: st.status === '休会',
     });
   });
@@ -1293,7 +1303,7 @@ function opsFillDefaults_() {
       const who = byId[opsStr_(r['生徒ID'])], end = opsKey_(r['最終日']);
       if (!who || (end && end < today)) return false;
       const st = opsStr_(who.r['ステータス']);
-      return OPS.SEAT_STATUSES.indexOf(st) !== -1 || (st === '退会' && !!end);
+      return opsHoldsSeatStatus_(st, who.region, opsKey_(r['開始日'])) || (st === '退会' && !!end);
     };
     if (t.col['席番号'] !== undefined) {
       opsAssignSeats_(t.rows, r => (byId[opsStr_(r['生徒ID'])] || {}).region, holdsSeat)

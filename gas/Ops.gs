@@ -24,6 +24,7 @@
  *  7. ダッシュボードの共有（5分おき） … 受講の「ダッシュボード」列のファイルを、支払待ち・在籍・休会のあいだは「リンクを知っている全員・閲覧」に、
  *               退会・見送りになったら「制限付き」に戻す（変える時だけ Drive を触る。毎晩、覚えを消して確かめ直す）
  *  8. KPI ダッシュボードの実績 … 別ファイル OpsKpi.gs（貼った時だけ。毎晩23時に台帳から書く。Stripe との照合を見張りメールに）
+ *  9. 海外生の出席の見張り … 別ファイル OpsAttendance.gs（貼った時だけ。毎晩23時に CSI の欠席を数え、生徒_海外の「声かけ」に WhatsApp のボタン。見張りメールにも）
  *
  * 初回（手順は gas/README.md）
  *  - メニュー「TD台帳」→「列を整理する」→「旧名簿から今の生徒を取り込む」→「一覧表を今すぐ作り直す」→ よければ「自動の更新を始める」
@@ -100,7 +101,7 @@ const OPS_LAYOUT = {
   },
   '生徒_海外': {
     // 電話（＝WhatsAppの番号）をいつも見る所に。右の「WhatsApp」は、定型文を入れてWhatsAppを開くボタン、「Gmail」は WhatsApp の無い生徒へのメールを開くボタン（Code.gs が作る）
-    order: ['生徒ID', '名前', 'ステータス', '受講中のクラス', '希望クラス', '希望開始日', '支払い済みの最終日', '電話', 'WhatsApp', 'Gmail', 'メモ',
+    order: ['生徒ID', '名前', 'ステータス', '受講中のクラス', '希望クラス', '希望開始日', '支払い済みの最終日', '電話', 'WhatsApp', 'Gmail', '声かけ', 'メモ',
             'Display name', '性別', '学年', '英語レベル', '学校名', 'Email', '国', 'Wixパスワード',
             '申込日時', '経由', '希望コース', '第1希望', '第2希望', '第3希望', 'コメント', '既存照合'],
     drop: [],
@@ -116,7 +117,7 @@ const OPS_REQUIRED_HEAD = {
   '生徒_海外': ['名前', 'ステータス', '性別', '学年', '英語レベル', '学校名', 'Email', '電話', '国'],
 };
 // 自動で入る列（見出しを緑に）
-const OPS_AUTO_HEAD = { '生徒_JP': ['生徒ID', '受講中のクラス', 'Wixパスワード'], '生徒_海外': ['生徒ID', '受講中のクラス', 'Display name', 'WhatsApp', 'Gmail', 'Wixパスワード'] };
+const OPS_AUTO_HEAD = { '生徒_JP': ['生徒ID', '受講中のクラス', 'Wixパスワード'], '生徒_海外': ['生徒ID', '受講中のクラス', 'Display name', 'WhatsApp', 'Gmail', '声かけ', 'Wixパスワード'] };
 const OPS_HEAD_COLOR = { required: '#a9bfd8', auto: '#cfe8d8' };
 // 1行目にカーソルを置くと出る説明
 const OPS_HEAD_NOTES = {
@@ -125,6 +126,7 @@ const OPS_HEAD_NOTES = {
   '支払い済みの最終日': '払ってもらった期間の最後の日（3か月払いなら3か月後の前日、月払いならその月末など）。ダブルクリックでカレンダーから選べる。空か過ぎていると一覧表でオレンジ',
   'WhatsApp': '押すと定型文入りでWhatsAppが開く（申込の時に自動で作る）。番号は左の「電話」',
   'Gmail': '押すと宛先・件名・本文入りでGmailの新規作成が開く（WhatsAppの無い生徒向け。Email があれば自動で作る。文面は Code.gs の MAIL_BODY）',
+  '声かけ': '欠席が続く海外生だけに出る（毎晩23時・OpsAttendance.gs）。押すと声かけの文面入りでWhatsAppが開く。当たらなくなったら自動で消える',
   '別のメアド': '親と本人など、Email 以外のメアド（カンマ区切り）。Email は Wix・名簿に使うメインのまま。Mailchimp照合タブの「台帳に無い」行に生徒IDを書くと、ここに自動で入る',
 };
 const OPS_ENROLL_HEAD = ['生徒ID', 'Display name', 'クラス', '席番号', '開始日', '最終日', 'メモ']; // Display name は自動（前の列名「名前」も読む）
@@ -157,6 +159,8 @@ function onOpen() {
   if (typeof opsKpiRunNow === 'function') menu.addSeparator()
     .addItem('KPI を今すぐ書く', 'opsKpiRunNow')
     .addItem('Stripe のキーを入れる（最初に1回）', 'opsKpiSetStripeKey');
+  // OpsAttendance.gs を貼った時だけ出る
+  if (typeof opsAttendNow === 'function') menu.addSeparator().addItem('海外生の声かけを作り直す（出席）', 'opsAttendNow');
   // テスト用のスプシ（OpsTestData.gs を貼ったもの）だけに出る
   if (typeof opsTestFill === 'function') menu.addSeparator().addItem('テスト用のダミーを入れ直す', 'opsTestFill');
   menu.addToUi();
@@ -363,6 +367,13 @@ function opsDaily() {
   if (typeof opsKpiDaily_ === 'function') opsKpiDaily_();
   // ダッシュボードの共有の覚えを毎晩消して、次の5分おきの回で全部を確かめ直す（手で変えられた共有も元に戻る）
   PropertiesService.getScriptProperties().deleteProperty(OPS_DASH_PROP);
+  // 海外生の出席の見張り（OpsAttendance.gs を貼った時だけ）
+  if (typeof opsAttendDaily_ === 'function') {
+    const alock = LockService.getDocumentLock();
+    if (alock.tryLock(30000)) {
+      try { opsAttendDaily_(); } catch (err) { console.error('海外生の出席: ' + (err && err.message || err)); } finally { alock.releaseLock(); }
+    }
+  }
   if (opsAddDays_(opsTodayKey_(), 1) % 100 !== 1) return;
   const lock = LockService.getDocumentLock();
   if (!lock.tryLock(30000)) return;
@@ -1512,6 +1523,8 @@ function opsWatchItems_(data) {
   if (typeof opsMcWatchItems_ === 'function') opsMcWatchItems_(data).forEach(it => items.push(it));
   // Stripe との照合・1年を過ぎた休会（OpsKpi.gs を貼った時だけ）
   if (typeof opsKpiWatchItems_ === 'function') opsKpiWatchItems_(data).forEach(it => items.push(it));
+  // 海外生の出席（OpsAttendance.gs を貼った時だけ）
+  if (typeof opsAttendWatchItems_ === 'function') opsAttendWatchItems_().forEach(it => items.push(it));
   return items;
 }
 

@@ -144,11 +144,11 @@ Googleアカウントに複数ログインしていると、確認の画面で�
 【TD受付通知】のメールに返信の形で「下書きを作りました（リンク・確かめる所）」が届く。日本の生徒でなさそうな申込は Claude を呼ばずに「作っていません」と届く。
 
 ### 入れ方
-1. Anthropic の Console（https://platform.claude.com/）で API キーを作る（従量課金。1通あたり数円〜十数円の見込み）
+1. Anthropic の Console（https://platform.claude.com/）でワークスペース「TDEN 自動化」（月の上限10ドル）を作り、そこで API キーを作る（期限なし・サービスアカウント。Sonnet で1通約7円）
 2. GAS の「プロジェクトの設定」→「スクリプト プロパティ」に `ANTHROPIC_API_KEY` を足し、キーを貼る
 3. `AcceptMail.gs` を新しいファイルとして足して貼る（Code.gs・Ops.gs と同じプロジェクト）
 4. `Code.gs` を貼り直す（固定文の下書きをやめ、順番待ちに入れる形に変わった）
-5. スクリプトエディタで `acceptTest` を実行（初回は権限の確認が出る）。`ACCEPT.TEST_ID`（J0039）の下書きができ、通知のスレッドに返信が来れば OK
+5. スクリプトエディタで `acceptCompare`（Sonnet と Haiku の2通）か `acceptTest` を実行（初回は権限の確認が出る）。`ACCEPT.TEST_ID`（J0039）の下書きができ、通知のスレッドに返信が来れば OK
 6. 「デプロイを管理」→ 新バージョンで更新（doPost が変わったため）
 7. Gmail のラベル `Template/TD-EN受付` の古い文面は消してよい（もう使わない）
 

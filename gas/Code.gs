@@ -237,7 +237,8 @@ function handleActivoMail_(body, receivedAt) {
     course:       extractValueUntil_(body, '希望コース・プラン：', ['第一希望日程：']),
     pref1:        extractValueUntil_(body, '第一希望日程：', ['第二希望日程：']),
     pref2:        extractValueUntil_(body, '第二希望日程：', ['第三希望日程：']),
-    pref3:        extractValueUntil_(body, '第三希望日程：', ['ーーー', '—————', '<応募対応に関するヒント>']),
+    pref3:        extractValueUntil_(body, '第三希望日程：', ['伝達事項・質問：', 'ーーー', '—————', '<応募対応に関するヒント>']),
+    message:      extractValueUntil_(body, '伝達事項・質問：', ['ーーー', '—————', '<応募対応に関するヒント>']), // 無い時は空
     email:        '', // activoの本文にメールは無い（管理ページで確認）
   });
   acceptQueue_(added.id);
@@ -487,7 +488,8 @@ function json_(obj) {
 /** ラベル開始 → 次ラベル直前までを取得（全角/半角コロンのラベル両対応） */
 function extractValueUntil_(body, label, nextLabels) {
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(esc(label) + '\\s*([\\s\\S]+?)(?=' + nextLabels.map(esc).join('|') + ')');
+  // 値が空の時（「第三希望日程：」のすぐ後に次の項目）に次の項目まで取り込まないよう、値は空でもよい形にする
+  const re = new RegExp(esc(label) + '[ \\t]*([\\s\\S]*?)\\s*(?=' + nextLabels.map(esc).join('|') + ')');
   const m = String(body || '').match(re);
   return m ? m[1].trim() : '';
 }

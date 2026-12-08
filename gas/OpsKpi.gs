@@ -21,6 +21,7 @@
  * 受講の「次の支払い日」（2026-12-08〜・毎晩23時・STRIPE_KEY がある時だけ）
  *  - 日本生の今も続いている受講の行の右端に、Stripe の次の請求日を書く（変わった所だけ）。欠席のキャンセルをどの支払いから引くかを Claude が見る
  *  - 月額などは書かない。列が無ければ右端に足す。今すぐ書く時はエディタで opsKpiBillingDatesNow を実行
+ *  - Stripe の請求のメールは台帳のメールと違うことがある（カードの持ち主の父親など）。合わない人は空のまま追いかけない（支払い日はユーザーが言う）
  *
  * 見張りメール（Ops.gs の opsWatchItems_ から呼ばれる）
  *  - Stripe で請求していない在籍生／Stripe で請求しているのに受講していない人（スクリプトプロパティ STRIPE_KEY がある時だけ）
@@ -136,7 +137,8 @@ function opsKpiBillingDates_() {
     const have = opsKey_((cur[e.row - 2] || [''])[0]) || 0;
     if (want === have) return;
     const cell = sheet.getRange(e.row, c);
-    if (want) cell.setValue(new Date(Math.floor(want / 10000), Math.floor(want / 100) % 100 - 1, want % 100)).setNumberFormat('yyyy/mm/dd');
+    // 文字で書く（台帳のスプシの時刻は America/Los_Angeles なので、日本時間の Date で書くと1日前に見える。12/8 に 12/24 が 12/23 になった）
+    if (want) cell.setValue(Math.floor(want / 10000) + '/' + (Math.floor(want / 100) % 100) + '/' + (want % 100)).setNumberFormat('yyyy/mm/dd');
     else cell.clearContent();
     n++;
   });

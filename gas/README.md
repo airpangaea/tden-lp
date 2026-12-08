@@ -138,7 +138,9 @@ Googleアカウントに複数ログインしていると、確認の画面で�
 ウェブアプリの再デプロイは要りません（`doPost`・`doGet` は変わらないため）。
 
 
-## 受付メールの下書きを Claude が書く（2026-12-08〜・AcceptMail.gs）
+## 受付メールの下書きを Claude API が書く（AcceptMail.gs）※未導入・2026-12-08 見送り
+
+今は入れていない。申込が増えたら入れる（Code.gs への足し方は AcceptMail.gs の先頭）。今はユーザーが通知を見て、チャットで Claude に頼んで下書きする。
 
 日本の申込が入ると、5分おきの processInbox の最後で Claude API が受付メールを書き、宛先入りの Gmail の下書きを作る。
 【TD受付通知】のメールに返信の形で「下書きを作りました（リンク・確かめる所）」が届く。日本の生徒でなさそうな申込は Claude を呼ばずに「作っていません」と届く。
@@ -147,7 +149,7 @@ Googleアカウントに複数ログインしていると、確認の画面で�
 1. Anthropic の Console（https://platform.claude.com/）でワークスペース「TDEN 自動化」（月の上限10ドル）を作り、そこで API キーを作る（期限なし・サービスアカウント。Sonnet で1通約7円）
 2. GAS の「プロジェクトの設定」→「スクリプト プロパティ」に `ANTHROPIC_API_KEY` を足し、キーを貼る
 3. `AcceptMail.gs` を新しいファイルとして足して貼る（Code.gs・Ops.gs と同じプロジェクト）
-4. `Code.gs` を貼り直す（固定文の下書きをやめ、順番待ちに入れる形に変わった）
+4. `Code.gs` に順番待ちの呼び出しを足して貼り直す（AcceptMail.gs の先頭のとおり）
 5. スクリプトエディタで `acceptCompare`（Sonnet と Haiku の2通）か `acceptTest` を実行（初回は権限の確認が出る）。`ACCEPT.TEST_ID`（J0039）の下書きができ、通知のスレッドに返信が来れば OK
 6. 「デプロイを管理」→ 新バージョンで更新（doPost が変わったため）
 7. Gmail のラベル `Template/TD-EN受付` の古い文面は消してよい（もう使わない）

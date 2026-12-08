@@ -1,7 +1,7 @@
 /***** TOMODACHI留学 生徒管理（スプシ「TDEN 生徒管理」にバインドして使う） *****
  *
  * 役割
- *  1. Webアプリ doPost … LPの申込を受け取り「生徒_JP／生徒_海外」に追記 → 管理者へ通知メール ＋ 受付メールの下書きの順番待ち（日本のみ。Claude が書く・AcceptMail.gs）
+ *  1. Webアプリ doPost … LPの申込を受け取り「生徒_JP／生徒_海外」に追記 → 管理者へ通知メール（受付メールは通知を見たユーザーの依頼で Claude がチャットで下書きする。gas/受付メールの型.md）
  *  2. Webアプリ doGet  … 「クラス一覧」の空き状況をLP（Cloudflare /api/slots）に返す
  *  3. 定期実行 processInbox … Gmailに届いた activo の応募メールと、Airtableの通知メール（海外フォーム／LPの予備経路）を読み取って追記
  *
@@ -105,9 +105,6 @@ function doPost(e) {
 
   // ここから先が失敗しても申込はスプシに入っているので ok を返す（LP側が予備経路に回って二重登録しないように）
   try { notifyAdmin_(region, added); } catch (err) { console.error('notifyAdmin: ' + err); }
-  if (region === 'jp') {
-    try { acceptQueue_(added.id); } catch (err) { console.error('acceptQueue: ' + err); }
-  }
   return json_({ ok: true, id: added.id });
 }
 
@@ -170,8 +167,6 @@ function processInbox() {
       }
     });
   });
-  // 申込の受付メールの下書き（Claude が書く。AcceptMail.gs）
-  try { acceptProcessQueue_(); } catch (err) { console.error('acceptProcessQueue: ' + err); }
 }
 
 /** Airtableの通知メール：海外フォームの申込、または LP の予備経路（スプシ登録に失敗した申込） */
@@ -180,8 +175,7 @@ function handleAirtableMail_(body, receivedAt) {
   if (a.country === 'Japan') {
     // LPの予備経路。doPost が実は成功していた場合などに二重登録しない
     if (isDuplicate_(CONFIG.SHEET_JP, a.email, a.name)) return;
-    const added = addApplicant_('jp', Object.assign(a, { source: 'LP(予備経路)', receivedAt }));
-    acceptQueue_(added.id);
+    addApplicant_('jp', Object.assign(a, { source: 'LP(予備経路)', receivedAt }));
   } else {
     // 通知メールに国名が無い（旧形式）場合も、日本のLPは doPost 経由になったので海外として扱う
     addApplicant_('intl', Object.assign(a, { country: a.country || '（不明）', source: 'Airtableフォーム', receivedAt }));
@@ -226,7 +220,7 @@ function splitComments_(text) {
 /** activo の応募メール（第一〜第三希望日程つき） */
 function handleActivoMail_(body, receivedAt) {
   const name = extractValueUntil_(body, '応募者の名前：', ['メールアドレス：']);
-  const added = addApplicant_('jp', {
+  addApplicant_('jp', {
     source: 'activo', country: 'Japan', receivedAt,
     name,
     phone:        extractValueUntil_(body, '電話番号：', ['学校名：']),
@@ -241,7 +235,6 @@ function handleActivoMail_(body, receivedAt) {
     message:      extractValueUntil_(body, '伝達事項・質問：', ['ーーー', '—————', '<応募対応に関するヒント>']), // 無い時は空
     email:        '', // activoの本文にメールは無い（管理ページで確認）
   });
-  acceptQueue_(added.id);
 }
 
 

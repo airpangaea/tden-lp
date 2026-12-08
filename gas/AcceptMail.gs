@@ -1,4 +1,10 @@
-/***** 日本生の受付メールの下書き（Claude が書く）  2026-12-08〜 *****
+/***** 日本生の受付メールの下書き（Claude API が書く）  ※未導入（2026-12-08 見送り） *****
+ *
+ * 申込がまだ少なく、API の前払いをしてまで自動にするほどではないので見送った。今はユーザーが通知を見て
+ * チャットで「J0039 の受付メールを書いて」と頼み、Claude が gas/受付メールの型.md で下書きする。
+ * 申込が増えたら入れる：このファイルを本番に足し、Code.gs の doPost・handleAirtableMail_・handleActivoMail_ で
+ * addApplicant_ の戻り値の id を acceptQueue_(id) に渡し、processInbox の最後で acceptProcessQueue_() を呼ぶ
+ * （2026-12-08 のコミット a6e9eb1 の形）。手順は gas/README.md の最後の章。
  *
  * 流れ
  *  1. 申込（LP の doPost／activo／LP の予備経路）が「生徒_JP」に入ると、生徒IDを順番待ち（スクリプトプロパティ ACCEPT_QUEUE）に入れる

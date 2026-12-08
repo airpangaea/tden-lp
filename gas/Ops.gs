@@ -250,9 +250,9 @@ function opsSortEnroll_() {
     bg: range.getBackgrounds(), color: range.getFontColors(), weight: range.getFontWeights(),
     style: range.getFontStyles(), line: range.getFontLines(), note: range.getNotes(),
   };
-  // メモ欄はリンク付きの文字もあるので、書式付きの文字のまま動かす
-  const memoCol = ix('メモ');
-  const memoRich = memoCol === -1 ? null : es.getRange(2, memoCol + 1, values.length, 1).getRichTextValues();
+  // メモ欄と声かけ（OpsAttendance.gs の WhatsApp のリンク）はリンク付きの文字なので、書式付きの文字のまま動かす
+  const richCols = ['メモ', '声かけ'].map(ix).filter(c => c !== -1)
+    .map(c => ({ c, rt: es.getRange(2, c + 1, values.length, 1).getRichTextValues() }));
   const greyNow = fmt.color.map(c => isGrey(c[0]));
   const classes = {};
   opsTable_(ss.getSheetByName(OPS.SHEET_CLASSES)).rows.map(opsClass_).forEach(c => { classes[c.id] = c; });
@@ -287,15 +287,15 @@ function opsSortEnroll_() {
     range.setFontStyles(pick(fmt.style));
     range.setFontLines(pick(fmt.line));
     range.setNotes(pick(fmt.note));
-    if (memoRich) {
+    richCols.forEach(({ c, rt: grid }) => {
       // リンクや一部だけの太字などがあるセルだけ入れ直す（ふつうの文字は setValues で入っている）
       keyed.forEach((x, i) => {
-        const rt = memoRich[x.i][0];
+        const rt = grid[x.i][0];
         if (rt && rt.getText() && (rt.getRuns().length > 1 || rt.getRuns().some(run => run.getLinkUrl()))) {
-          es.getRange(i + 2, memoCol + 1).setRichTextValue(rt);
+          es.getRange(i + 2, c + 1).setRichTextValue(rt);
         }
       });
-    }
+    });
   }
   // 文字の色：最終日を過ぎた行は灰色、それ以外は手で付けた色のまま（前に灰色だった所だけ黒に戻す）
   range.setFontColors(keyed.map(x => fmt.color[x.i].map(c => x.k[0] === 1 ? GREY : (isGrey(c) ? BLACK : c))));
@@ -354,6 +354,10 @@ function opsRefresh(force) {
     opsFillDefaults_();
     opsAdvanceTerms_();
     opsSortEnroll_();
+    // 受講の「送った」のチェックを声かけの記録にする（OpsAttendance.gs を貼った時だけ）
+    if (typeof opsAttendCheckSent_ === 'function') {
+      try { opsAttendCheckSent_(); } catch (err) { console.error('声かけの送った: ' + (err && err.message || err)); }
+    }
     const data = opsBuildBoards_(force === true);
     try { opsShareDashboards_(data); } catch (err) { console.error('ダッシュボードの共有: ' + (err && err.message || err)); }
   } finally {
@@ -459,6 +463,7 @@ function opsStudent_(r, region) {
     email: s(r['Email']),
     email2: s(r['別のメアド']), // 親と本人など、Email 以外のメアド（カンマ区切り）。Mailchimp のタグ合わせで使う
     phone: s(r['電話']),
+    country: s(r['国']), // 海外生の声かけの WhatsApp の国番号（OpsAttendance.gs）
     school: s(r['学校名']),
     password: s(r['Wixパスワード']),
     memo: s(r['メモ']),

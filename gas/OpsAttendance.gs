@@ -6,19 +6,26 @@
  *  1. クラス一覧の active なクラスごとに、「Class Student Info」のリンクの CSI を開き、いちばん左の（見えている）タブを読む
  *  2. 在籍中の海外生（受講の席番号 ID-xx）の行で、今日より前の週を数える
  *       「Absent…」で始まる＝欠席／ほかの文字＝出席／グレーのセル（休みの週・在籍前）＝数えない／空＝未記入（数えない）
- *  3. 次のどれかに当たった生徒の「生徒_海外」の「声かけ」列に、英語の文面入りで WhatsApp を開くボタンを作る（当たらなくなったら消す）
+ *       受講の開始日より前の週も数えない
+ *  3. 次のどれかに当たった生徒の、受講のそのクラスの行の「声かけ」列に、英語の文面入りで WhatsApp を開くリンクを出す
  *       ・直近の授業2回を続けて欠席
  *       ・このタームの出席率が50%未満（数えた週が3回以上。50%未満は認定証が出ない）
  *       ・ちょうど50%で、次に休むと50%未満になる（あと1回）
  *       ・前回の授業で、そのクラスの海外生の出席が半分以下で、その回を休んだ
- *  4. 見張りメール（月曜）にも同じものを出す
- * 送るのはいつも人（ボタンを押すと WhatsApp が開き、送信を押す）。CSI には書き込まない。日本生は見ない。
+ *     新しい声かけが出たら前のものと入れ替わり、当たらなくなったら消える。1人が2クラスにいれば、それぞれのクラスの行に出る
+ *  4. 送ったら人が「送った」にチェック → 5分おきの作り直し（opsRefresh）で「声かけ」のセルのメモに「12/8 送った：あと1回」を足し、
+ *     リンクを消して「送信N」にし、チェックを外す。同じ声かけ（次の授業が来るまで）はもう出さない
+ *  5. 見張りメール（月曜）にも同じものを出す
+ * 送るのはいつも人。CSI には書き込まない。日本生は見ない。
  */
 
 const OPS_ATT = {
-  HEAD: '声かけ',          // 生徒_海外の列（無ければ右端に作る）
+  HEAD: '声かけ',          // 受講の列（無ければ「最終日」の右に「送った」と一緒に作る）
+  SENT: '送った',          // 受講の列（チェックボックス）
   MIN_WEEKS: 3,            // 出席率を見るのは、数えた週がこれ以上ある時
   PROP: 'OPS_ATT_LAST',    // 最後に作った声かけの一覧（見張りメール用）
+  NOW: 'OPS_ATT_NOW',      // 今出している声かけ {生徒ID|クラス: 印}
+  DONE: 'OPS_ATT_DONE',    // 送った声かけ {生徒ID|クラス: 印}（同じものを出し直さない）
   // 文面。{name} 呼び名、{dates} 休んだ日、{att}/{total} 出席の数、{next} 次の授業の文（無ければ空）
   MSG: {
     under: "Hi {name}! This is Go from TOMODACHI English. You've joined {att} of {total} classes so far this term. To get the progress certificate at the end of the term, students need to join at least half of the classes.{next} If something has come up, just let me know.",
@@ -27,7 +34,8 @@ const OPS_ATT = {
     last: "Hi {name}! This is Go from TOMODACHI English. We missed you in class on {dates}. Hope everything is okay!{next}",
   },
   NEXT: " We'd love to see you in the next class on {date}.",
-  LABEL: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回で50%未満', last: '前回欠席（クラスの半分以上が欠席）' },
+  LABEL: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回', last: '前回欠席' },          // セルに出す短い名前
+  LONG: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回で50%未満', last: '前回欠席（クラスの半分以上が欠席）' }, // メール用
 };
 
 /** メニューから */
@@ -40,7 +48,7 @@ function opsAttendNow() {
   });
 }
 
-/** 毎晩（opsDaily）とメニューから。生徒_海外の「声かけ」列を作り直す */
+/** 毎晩（opsDaily）とメニューから。受講の「声かけ」列を作り直す */
 function opsAttendDaily_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const data = opsData_();
@@ -71,12 +79,15 @@ function opsAttendDaily_() {
     }
     classes++;
     opsAttendClass_(tab, Object.assign({}, c, { nextFrom }), members.map(e => ({ sid: e.sid, seat: e.seat, name: e.name || e.st.display, start: e.start })), today)
-      .forEach(f => found.push(Object.assign({ cls: c.id }, f)));
+      .forEach(f => {
+        const e = members.find(x => x.sid === f.sid && x.seat === f.seat) || {};
+        found.push(Object.assign({ cls: c.id, row: e.row, phone: e.st && e.st.phone, country: e.st && e.st.country }, f));
+      });
   });
 
-  opsAttendWrite_(ss, found);
+  opsAttendWrite_(ss, found, today);
   PropertiesService.getScriptProperties().setProperty(OPS_ATT.PROP, JSON.stringify({
-    day: today, items: found.map(f => f.cls + ' ' + f.seat + ' ' + f.name + '：' + f.label + '（' + f.marks + '）'), errors,
+    day: today, items: found.map(f => f.cls + ' ' + f.seat + ' ' + f.name + '：' + f.long + '（' + f.marks + '）'), errors,
   }));
   return { found, errors, classes };
 }
@@ -133,7 +144,9 @@ function opsAttendClass_(tab, cls, members, today) {
     const missed = kind === 'two' ? lastTwo.map(o => o.key) : kind === 'last' ? [g.weeks[lastIdx].key] : [];
     out.push({
       sid: p.m.sid, seat: p.m.seat, name: p.m.name, kind,
-      label: OPS_ATT.LABEL[kind] + (classLow ? '・前回の海外生 ' + lastOk + '/' + lastMarks.length : ''),
+      label: OPS_ATT.LABEL[kind],
+      long: OPS_ATT.LONG[kind] + (classLow ? '・前回の海外生 ' + lastOk + '/' + lastMarks.length : ''),
+      key: kind + '@' + (lastIdx === -1 ? 0 : g.weeks[lastIdx].key), // 同じ声かけかどうか（次の授業の出欠が入ると変わる）
       marks: p.marks.filter(x => x).join('').replace(/o/g, '○').replace(/x/g, '×').replace(/-/g, '－') + ' ' + att + '/' + total,
       text: opsAttendText_(kind, p.m.name, missed, att, total, p.next),
     });
@@ -226,40 +239,136 @@ function opsAttendDigits_(phone, country) {
   return digits;
 }
 
-/** 生徒_海外の「声かけ」列を書き直す（このファイルが作ったボタンだけを消す。手で書いたものは残す） */
-function opsAttendWrite_(ss, found) {
-  const sheet = ss.getSheetByName(OPS.SHEET_INTL);
-  if (!sheet) return;
-  let t = opsTable_(sheet);
-  if (t.col[OPS_ATT.HEAD] === undefined) {
-    if (!found.length) return;
-    sheet.getRange(1, sheet.getLastColumn() + 1).setValue(OPS_ATT.HEAD)
-      .setNote('海外生の出席の見張り（毎晩23時・OpsAttendance.gs）。押すと声かけの文面入りで WhatsApp が開く。当たらなくなったら自動で消える');
-    t = opsTable_(sheet);
+/* ---------- 受講の「声かけ」「送った」 ---------- */
+
+const opsAttendProp_ = name => {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(name) || '{}'); } catch (e) { return {}; }
+};
+const opsAttendSaveProp_ = (name, obj) => PropertiesService.getScriptProperties().setProperty(name, JSON.stringify(obj));
+
+/** セルのメモの「12/8 送った：…」の行の数 */
+function opsAttendCount_(note) {
+  return String(note || '').split('\n').filter(l => /^\d{1,2}\/\d{1,2} 送った/.test(l.trim())).length;
+}
+
+/** このファイルが書いたセルか（手で書いた文字は消さない） */
+function opsAttendMine_(text) {
+  return /^(声かけ：|電話なし：|送信\d+$)/.test(String(text || '').trim());
+}
+
+/** 声かけのセルの中身 {text, url, len}（url の付いた所は 0〜len 文字目） */
+function opsAttendCell_(f, count) {
+  const tail = count ? '・送信' + count : '';
+  const digits = opsAttendDigits_(f.phone, f.country);
+  if (!digits) return { text: '電話なし：' + f.label + tail };
+  const label = '声かけ：' + f.label;
+  return { text: label + tail, url: 'https://wa.me/' + digits + '?text=' + encodeURIComponent(f.text), len: label.length };
+}
+
+/** 「最終日」の右に「声かけ」「送った」の列を作る（無い時だけ）。{say, sent}（1始まりの列番号）。create=false で無ければ null */
+function opsAttendCols_(sheet, create) {
+  let head = opsHead_(sheet);
+  const fmtHead = (col, name, note) => sheet.getRange(1, col).setValue(name).setFontWeight('bold').setBackground(OPS_COLOR.head).setNote(note);
+  if (head.indexOf(OPS_ATT.HEAD) === -1) {
+    if (!create) return null;
+    const after = (head.indexOf('最終日') + 1) || head.length;
+    sheet.insertColumnsAfter(after, 2);
+    fmtHead(after + 1, OPS_ATT.HEAD, '海外生の出席の見張り（毎晩23時・OpsAttendance.gs）。押すと声かけの文面入りで WhatsApp が開く。当たらなくなったら自動で消える。送った記録はこのセルのメモ（マウスを乗せると出る）');
+    fmtHead(after + 2, OPS_ATT.SENT, '声かけを送ったらチェック。5分以内に「声かけ」のメモに日付が残り、リンクが消えて、チェックは外れる');
+    sheet.setColumnWidth(after + 1, 150);
+    sheet.setColumnWidth(after + 2, 56);
+    // 左の「最終日」の日付の書式を引き継がないように
+    const rowsAll = Math.max(sheet.getMaxRows() - 1, 1);
+    sheet.getRange(2, after + 1, rowsAll, 1).setNumberFormat('@');
+    sheet.getRange(2, after + 2, rowsAll, 1).setNumberFormat('General');
+    head = opsHead_(sheet);
+  } else if (head.indexOf(OPS_ATT.SENT) === -1) {
+    const after = head.indexOf(OPS_ATT.HEAD) + 1;
+    sheet.insertColumnsAfter(after, 1);
+    fmtHead(after + 1, OPS_ATT.SENT, '声かけを送ったらチェック。5分以内に「声かけ」のメモに日付が残り、リンクが消えて、チェックは外れる');
+    head = opsHead_(sheet);
   }
-  const c = t.col[OPS_ATT.HEAD] + 1;
-  const byId = {};
-  found.forEach(f => { (byId[f.sid] = byId[f.sid] || []).push(f); });
-  const formulas = t.rows.length ? sheet.getRange(2, c, t.rows.length, 1).getFormulas() : [];
-  t.rows.forEach((r, i) => {
-    const sid = opsStr_(r['生徒ID']);
-    const mine = /^=HYPERLINK\("https:\/\/wa\.me\//.test(formulas[i][0]) || /^電話なし：/.test(opsStr_(r[OPS_ATT.HEAD]));
-    const hits = byId[sid];
-    if (!hits) {
-      if (mine) sheet.getRange(r._row, c).clearContent();
-      return;
-    }
-    const f = hits[0];
-    const label = '声かけ：' + f.label + (hits.length > 1 ? ' ほか' : '');
-    const digits = opsAttendDigits_(r['電話'], r['国']);
-    if (!digits) {
-      sheet.getRange(r._row, c).setValue('電話なし：' + f.label);
-      return;
-    }
-    const url = 'https://wa.me/' + digits + '?text=' + encodeURIComponent(f.text);
-    const formula = '=HYPERLINK("' + url + '","' + label + '")';
-    if (formulas[i][0] !== formula) sheet.getRange(r._row, c).setFormula(formula);
+  const say = head.indexOf(OPS_ATT.HEAD) + 1, sent = head.indexOf(OPS_ATT.SENT) + 1;
+  // チェックボックス（値は書かない。空＝チェックなし。FALSE を入れると最後の行が下に伸びるため）
+  const rows = Math.max(sheet.getMaxRows() - 1, 1);
+  const rg = sheet.getRange(2, sent, rows, 1);
+  const dv = rg.getDataValidation();
+  if (!dv || dv.getCriteriaType() !== SpreadsheetApp.DataValidationCriteria.CHECKBOX) {
+    rg.setDataValidation(SpreadsheetApp.newDataValidation().requireCheckbox().build()).setHorizontalAlignment('center');
+  }
+  return { say, sent };
+}
+
+/** 毎晩とメニューから。受講の「声かけ」のセルを書き直す（このファイルが書いたセルだけ） */
+function opsAttendWrite_(ss, found, today) {
+  const sheet = ss.getSheetByName(OPS.SHEET_ENROLL);
+  if (!sheet || sheet.getLastRow() < 2) return;
+  const done = opsAttendProp_(OPS_ATT.DONE), now = {};
+  const want = {};
+  found.forEach(f => {
+    if (!f.row || want[f.row]) return;
+    const k = f.sid + '|' + f.cls;
+    if (done[k] === f.key) return; // 送った声かけ（次の授業の出欠が入るまで出し直さない）
+    now[k] = f.key;
+    want[f.row] = f;
   });
+  // 送った記録の残っている声かけは、もう当たらなければ忘れる
+  Object.keys(done).forEach(k => { if (!found.some(f => f.sid + '|' + f.cls === k)) delete done[k]; });
+  opsAttendSaveProp_(OPS_ATT.DONE, done);
+  opsAttendSaveProp_(OPS_ATT.NOW, now);
+  const cols = opsAttendCols_(sheet, Object.keys(want).length > 0);
+  if (!cols) return;
+  const n = sheet.getLastRow() - 1;
+  const range = sheet.getRange(2, cols.say, n, 1);
+  const rich = range.getRichTextValues(), notes = range.getNotes();
+  for (let i = 0; i < n; i++) {
+    const rt = rich[i][0], text = rt ? rt.getText() : '';
+    const count = opsAttendCount_(notes[i][0]);
+    const f = want[i + 2];
+    let cell;
+    if (f) cell = opsAttendCell_(f, count);
+    else if (count) cell = { text: '送信' + count };
+    else if (opsAttendMine_(text)) cell = { text: '' };
+    else continue;
+    const curUrl = rt ? (rt.getRuns().map(r => r.getLinkUrl()).find(Boolean) || '') : '';
+    if (text === cell.text && curUrl === (cell.url || '')) continue;
+    const b = SpreadsheetApp.newRichTextValue().setText(cell.text);
+    if (cell.url) b.setLinkUrl(0, cell.len, cell.url);
+    range.getCell(i + 1, 1).setRichTextValue(b.build());
+  }
+}
+
+/** 5分おき（opsRefresh）。「送った」にチェックのある行を、声かけのメモに記録してチェックを外す */
+function opsAttendCheckSent_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet(), sheet = ss.getSheetByName(OPS.SHEET_ENROLL);
+  if (!sheet || sheet.getLastRow() < 2) return;
+  const head = opsHead_(sheet);
+  const say = head.indexOf(OPS_ATT.HEAD) + 1, sent = head.indexOf(OPS_ATT.SENT) + 1;
+  if (!say || !sent) return;
+  const n = sheet.getLastRow() - 1;
+  const checks = sheet.getRange(2, sent, n, 1).getValues();
+  if (!checks.some(r => r[0] === true)) return;
+  const sid = sheet.getRange(2, head.indexOf('生徒ID') + 1, n, 1).getDisplayValues();
+  const cls = sheet.getRange(2, head.indexOf('クラス') + 1, n, 1).getDisplayValues();
+  const range = sheet.getRange(2, say, n, 1);
+  const texts = range.getDisplayValues(), notes = range.getNotes();
+  const now = opsAttendProp_(OPS_ATT.NOW), done = opsAttendProp_(OPS_ATT.DONE);
+  const day = Utilities.formatDate(new Date(), OPS.TZ, 'M/d');
+  checks.forEach((c, i) => {
+    if (c[0] !== true) return;
+    const text = String(texts[i][0] || '').trim();
+    const m = text.match(/^(?:声かけ|電話なし)：(.+?)(?:・送信\d+)?$/);
+    const note = (String(notes[i][0] || '').trim() ? String(notes[i][0]).trim() + '\n' : '') + day + ' 送った' + (m ? '：' + m[1] : '');
+    const k = opsStr_(sid[i][0]) + '|' + opsStr_(cls[i][0]);
+    if (now[k]) { done[k] = now[k]; delete now[k]; }
+    const cell = range.getCell(i + 1, 1);
+    cell.setNote(note);
+    // 手で書いた文字は残す（このファイルが書いたものだけ「送信N」に）
+    if (!text || opsAttendMine_(text)) cell.setRichTextValue(SpreadsheetApp.newRichTextValue().setText('送信' + opsAttendCount_(note)).build());
+    sheet.getRange(i + 2, sent).clearContent();
+  });
+  opsAttendSaveProp_(OPS_ATT.NOW, now);
+  opsAttendSaveProp_(OPS_ATT.DONE, done);
 }
 
 /** 見張りメール（月曜）に出す。最後に作った声かけ */
@@ -268,7 +377,7 @@ function opsAttendWatchItems_() {
   if (!raw) return [];
   const last = JSON.parse(raw);
   const items = [];
-  if (last.items && last.items.length) items.push({ title: '海外生の出席（生徒_海外の「声かけ」を押すと WhatsApp が開く・' + opsMd_(last.day) + '時点）', lines: last.items });
+  if (last.items && last.items.length) items.push({ title: '海外生の出席（受講の「声かけ」を押すと WhatsApp が開く。送ったら「送った」にチェック・' + opsMd_(last.day) + '時点）', lines: last.items });
   if (last.errors && last.errors.length) items.push({ title: 'CSI を読めなかったクラス（クラス一覧の「Class Student Info」のリンクを確かめる）', lines: last.errors });
   return items;
 }

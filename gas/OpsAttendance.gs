@@ -289,6 +289,9 @@ function opsAttendCols_(sheet, create) {
     head = opsHead_(sheet);
   }
   const say = head.indexOf(OPS_ATT.HEAD) + 1, sent = head.indexOf(OPS_ATT.SENT) + 1;
+  // 声かけの列には入力の規則を付けない（列を足した時に左の「最終日」の日付の規則が写り、赤い三角「無効」が出たため）
+  const sayRg = sheet.getRange(2, say, Math.max(sheet.getMaxRows() - 1, 1), 1);
+  if (sayRg.getDataValidations().some(r => r[0])) sayRg.clearDataValidations();
   // チェックボックス（値は書かない。空＝チェックなし。FALSE を入れると最後の行が下に伸びるため）
   const rows = Math.max(sheet.getMaxRows() - 1, 1);
   const rg = sheet.getRange(2, sent, rows, 1);

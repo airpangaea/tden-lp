@@ -139,31 +139,66 @@ const OPS_DAY_NAMES = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'T
 /* ======================= メニュー ======================= */
 
 function onOpen() {
-  const menu = SpreadsheetApp.getUi().createMenu('TD台帳')
+  const ui = SpreadsheetApp.getUi();
+  // ふだん使うものだけを上に。ときどき使うもの・最初だけのものは下の階層に（2026-12-08 整理）
+  const menu = ui.createMenu('TD台帳')
     .addItem('一覧表を今すぐ作り直す', 'opsRefreshNow')
+    .addItem('選んだ生徒を受講に追加', 'opsAddToEnroll');
+  if (typeof opsAttendNow === 'function') menu.addItem('海外生の声かけを作り直す（出席）', 'opsAttendNow');
+  // OpsMailchimp.gs を貼った時だけ出る
+  if (typeof opsMcCheck === 'function') menu.addSeparator().addSubMenu(ui.createMenu('Mailchimp（一斉メールの前に）')
+    .addItem('ずれを調べる', 'opsMcCheck')
+    .addItem('タグを台帳に合わせる', 'opsMcApply'));
+  const sometimes = ui.createMenu('ときどき使う')
     .addItem('今の一覧表を記録する（タブとPDF）', 'opsRecordNow')
-    .addItem('見張りメールを今すぐ送る', 'opsWeeklyNow')
-    .addSeparator()
-    .addItem('選んだ生徒を受講に追加', 'opsAddToEnroll')
-    .addSeparator()
-    .addItem('列を整理する（最初に1回）', 'opsSetupColumns')
-    .addItem('旧名簿から今の生徒を取り込む（最初に1回）', 'opsImportOld')
+    .addItem('見張りメールを今すぐ送る', 'opsWeeklyNow');
+  if (typeof opsKpiRunNow === 'function') sometimes.addItem('KPI を今すぐ書く', 'opsKpiRunNow');
+  const setup = ui.createMenu('最初だけ・設定')
+    .addItem('列を整理する', 'opsSetupColumns')
+    .addItem('旧名簿から今の生徒を取り込む', 'opsImportOld')
     .addItem('自動の更新を始める', 'opsInstallTriggers')
     .addItem('自動の更新を止める', 'opsRemoveTriggers');
-  // OpsMailchimp.gs を貼った時だけ出る
-  if (typeof opsMcCheck === 'function') menu.addSeparator()
-    .addItem('Mailchimp のずれを調べる', 'opsMcCheck')
-    .addItem('Mailchimp のタグを台帳に合わせる', 'opsMcApply')
-    .addItem('Mailchimp の API キーを入れる（最初に1回）', 'opsMcSetKey');
-  // OpsKpi.gs を貼った時だけ出る
-  if (typeof opsKpiRunNow === 'function') menu.addSeparator()
-    .addItem('KPI を今すぐ書く', 'opsKpiRunNow')
-    .addItem('Stripe のキーを入れる（最初に1回）', 'opsKpiSetStripeKey');
-  // OpsAttendance.gs を貼った時だけ出る
-  if (typeof opsAttendNow === 'function') menu.addSeparator().addItem('海外生の声かけを作り直す（出席）', 'opsAttendNow');
+  if (typeof opsMcSetKey === 'function') setup.addItem('Mailchimp の API キーを入れる', 'opsMcSetKey');
+  if (typeof opsKpiSetStripeKey === 'function') setup.addItem('Stripe のキーを入れる', 'opsKpiSetStripeKey');
   // テスト用のスプシ（OpsTestData.gs を貼ったもの）だけに出る
-  if (typeof opsTestFill === 'function') menu.addSeparator().addItem('テスト用のダミーを入れ直す', 'opsTestFill');
-  menu.addToUi();
+  if (typeof opsTestFill === 'function') setup.addItem('テスト用のダミーを入れ直す', 'opsTestFill');
+  menu.addSeparator().addSubMenu(sometimes).addSubMenu(setup)
+    .addSeparator().addItem('このメニューの説明', 'opsMenuHelp')
+    .addToUi();
+}
+
+/** メニューの説明（何をするか・いつ使うか） */
+const OPS_MENU_HELP = [
+  ['ふだん使う', [
+    ['一覧表を今すぐ作り直す', '一覧表（あなた用・Class Structure・スタッフ用の名簿）と席番号・受講の並びを作り直す', '台帳を直した直後にすぐ反映したい時。何もしなくても5分おきに自動で動く'],
+    ['選んだ生徒を受講に追加', '生徒_JP／生徒_海外で選んだ行の生徒を、受講の一番下に足す', '入会が決まった時・クラスを替わる時。足したらクラスと開始日を選ぶ'],
+    ['海外生の声かけを作り直す（出席）', 'CSI の欠席を数えて、受講の「声かけ」に WhatsApp のリンクを出す', '出欠が入った直後にすぐ見たい時。毎晩23時に自動で動く。送ったら「送った」にチェック'],
+  ]],
+  ['Mailchimp（一斉メールの前に）', [
+    ['ずれを調べる', '台帳と Mailchimp のタグが合っているかを数えるだけ（何も変えない）', 'メルマガ・一斉メールを作る前。月曜の見張りメールにもずれが出る'],
+    ['タグを台帳に合わせる', '在籍・休会・退会・学年のタグを台帳に合わせる（件数を見て「はい」の時だけ書く）', '一斉メールを送る前に必ず1回（休会の人に送らないため）'],
+  ]],
+  ['ときどき使う', [
+    ['今の一覧表を記録する（タブとPDF）', '今の一覧表を「26Nov」のようなタブと PDF に残す', '月末に自動で動く。月の途中で残したい時だけ'],
+    ['見張りメールを今すぐ送る', '月曜朝の【TD週1チェック】をすぐ送る', '台帳を大きく直したあとに確かめたい時'],
+    ['KPI を今すぐ書く', 'KPI ダッシュボードの先月の実績を書く', '毎月1日に自動で動く。数を直した時だけ'],
+  ]],
+  ['最初だけ・設定', [
+    ['列を整理する', '生徒シートの列の並び・書式・入力の規則を整える', '列を足した・崩れた時だけ'],
+    ['旧名簿から今の生徒を取り込む', '旧名簿の生徒を受講に入れる', '最初に1回（済み）'],
+    ['自動の更新を始める／止める', '5分おき・毎晩・月曜朝の自動の動きをオン／オフ', 'ふだんは触らない（止まっている時だけ「始める」）'],
+    ['API キー・Stripe のキーを入れる', 'Mailchimp・Stripe につなぐ鍵を保存する', 'キーを替えた時だけ'],
+  ]],
+];
+
+function opsMenuHelp() {
+  const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const html = '<div style="font-family:sans-serif;font-size:13px;line-height:1.5">' + OPS_MENU_HELP.map(([group, items]) =>
+    '<h3 style="font-size:14px;margin:14px 0 6px">' + esc(group) + '</h3><table style="border-collapse:collapse;width:100%">' +
+    '<tr style="color:#5f6368"><td style="padding:4px;width:30%">メニュー</td><td style="padding:4px;width:38%">何をする</td><td style="padding:4px">いつ使う</td></tr>' +
+    items.map(([n, what, when]) => '<tr style="border-top:1px solid #e0e0e0"><td style="padding:4px;font-weight:bold">' + esc(n) +
+      '</td><td style="padding:4px">' + esc(what) + '</td><td style="padding:4px">' + esc(when) + '</td></tr>').join('') + '</table>').join('') + '</div>';
+  SpreadsheetApp.getUi().showModalDialog(HtmlService.createHtmlOutput(html).setWidth(720).setHeight(560), 'TD台帳メニューの説明');
 }
 
 function opsRefreshNow() {

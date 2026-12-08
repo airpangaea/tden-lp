@@ -1,7 +1,7 @@
 /***** TOMODACHI留学 生徒管理（スプシ「TDEN 生徒管理」にバインドして使う） *****
  *
  * 役割
- *  1. Webアプリ doPost … LPの申込を受け取り「生徒_JP／生徒_海外」に追記 → 管理者へ通知メール ＋ 受付完了の下書き（日本のみ・宛先なし）
+ *  1. Webアプリ doPost … LPの申込を受け取り「生徒_JP／生徒_海外」に追記 → 管理者へ通知メール ＋ 受付メールの下書きの順番待ち（日本のみ。Claude が書く・AcceptMail.gs）
  *  2. Webアプリ doGet  … 「クラス一覧」の空き状況をLP（Cloudflare /api/slots）に返す
  *  3. 定期実行 processInbox … Gmailに届いた activo の応募メールと、Airtableの通知メール（海外フォーム／LPの予備経路）を読み取って追記
  *
@@ -25,10 +25,6 @@ const CONFIG = {
   NOTIFY_TO: 'admin@airpangaea.com',
   // 通知メールの件名の頭。SEARCH_QUERY に一致しない文言にしておくこと（自分の通知を取り込んでループしないため）
   NOTIFY_SUBJECT_PREFIX: '【TD受付通知】',
-
-  // 受付完了の下書き（Gmail）。"Template/TD-EN受付" ラベル配下に、件名が完全一致する下書きが1通必要。本文の {name} に名前を差し込む
-  DRAFT_LABEL: 'Template/TD-EN受付',
-  DRAFT_SUBJECT: '【受付完了】TOMODACHI留学へのお申し込み（エアパンゲア）',
 
   // 海外の申込者に送るWhatsAppの定型文（{name} に名前が入る）
   WA_MESSAGE: 'Hi {name}! This is Go Akashi from TOMODACHI English (AirPangaea). Thank you for your application.',
@@ -110,7 +106,7 @@ function doPost(e) {
   // ここから先が失敗しても申込はスプシに入っているので ok を返す（LP側が予備経路に回って二重登録しないように）
   try { notifyAdmin_(region, added); } catch (err) { console.error('notifyAdmin: ' + err); }
   if (region === 'jp') {
-    try { createDraftFromTemplate_(d.name); } catch (err) { console.error('createDraft: ' + err); }
+    try { acceptQueue_(added.id); } catch (err) { console.error('acceptQueue: ' + err); }
   }
   return json_({ ok: true, id: added.id });
 }
@@ -174,6 +170,8 @@ function processInbox() {
       }
     });
   });
+  // 申込の受付メールの下書き（Claude が書く。AcceptMail.gs）
+  try { acceptProcessQueue_(); } catch (err) { console.error('acceptProcessQueue: ' + err); }
 }
 
 /** Airtableの通知メール：海外フォームの申込、または LP の予備経路（スプシ登録に失敗した申込） */
@@ -182,8 +180,8 @@ function handleAirtableMail_(body, receivedAt) {
   if (a.country === 'Japan') {
     // LPの予備経路。doPost が実は成功していた場合などに二重登録しない
     if (isDuplicate_(CONFIG.SHEET_JP, a.email, a.name)) return;
-    addApplicant_('jp', Object.assign(a, { source: 'LP(予備経路)', receivedAt }));
-    createDraftFromTemplate_(a.name);
+    const added = addApplicant_('jp', Object.assign(a, { source: 'LP(予備経路)', receivedAt }));
+    acceptQueue_(added.id);
   } else {
     // 通知メールに国名が無い（旧形式）場合も、日本のLPは doPost 経由になったので海外として扱う
     addApplicant_('intl', Object.assign(a, { country: a.country || '（不明）', source: 'Airtableフォーム', receivedAt }));
@@ -228,7 +226,7 @@ function splitComments_(text) {
 /** activo の応募メール（第一〜第三希望日程つき） */
 function handleActivoMail_(body, receivedAt) {
   const name = extractValueUntil_(body, '応募者の名前：', ['メールアドレス：']);
-  addApplicant_('jp', {
+  const added = addApplicant_('jp', {
     source: 'activo', country: 'Japan', receivedAt,
     name,
     phone:        extractValueUntil_(body, '電話番号：', ['学校名：']),
@@ -242,7 +240,7 @@ function handleActivoMail_(body, receivedAt) {
     pref3:        extractValueUntil_(body, '第三希望日程：', ['ーーー', '—————', '<応募対応に関するヒント>']),
     email:        '', // activoの本文にメールは無い（管理ページで確認）
   });
-  createDraftFromTemplate_(name);
+  acceptQueue_(added.id);
 }
 
 
@@ -460,24 +458,6 @@ function notifyAdmin_(region, added) {
   ]);
   MailApp.sendEmail(CONFIG.NOTIFY_TO, subject, lines.join('\n'));
 }
-
-/** 受付完了の下書きを作る（宛先は空。名前だけ差し込む） */
-function createDraftFromTemplate_(name) {
-  const label = GmailApp.getUserLabelByName(CONFIG.DRAFT_LABEL);
-  if (!label) { console.log('label not found: ' + CONFIG.DRAFT_LABEL); return; }
-
-  let templateBody = null;
-  for (const th of label.getThreads()) {
-    for (const msg of th.getMessages()) {
-      if (msg.getSubject() === CONFIG.DRAFT_SUBJECT) { templateBody = msg.getBody(); break; }
-    }
-    if (templateBody) break;
-  }
-  if (!templateBody) { console.log('template not found: ' + CONFIG.DRAFT_SUBJECT); return; }
-
-  GmailApp.createDraft(null, CONFIG.DRAFT_SUBJECT, '', { htmlBody: templateBody.replaceAll('{name}', name || '') });
-}
-
 
 /* ======================= 共通 ======================= */
 

@@ -18,6 +18,10 @@
  *         来月の欄がシートに無ければ、右端の月の列を写して作る（式は写し、手入力のセルは空にする）。
  * 書かない行：MRR実績（JP / Stripe）と広告費（毎月1日に Claude が Stripe とマネーフォワードから入れる）、調整、式の行。
  *
+ * 受講の「次の支払い日」（2026-12-08〜・毎晩23時・STRIPE_KEY がある時だけ）
+ *  - 日本生の今も続いている受講の行の右端に、Stripe の次の請求日を書く（変わった所だけ）。欠席のキャンセルをどの支払いから引くかを Claude が見る
+ *  - 月額などは書かない。列が無ければ右端に足す。今すぐ書く時はエディタで opsKpiBillingDatesNow を実行
+ *
  * 見張りメール（Ops.gs の opsWatchItems_ から呼ばれる）
  *  - Stripe で請求していない在籍生／Stripe で請求しているのに受講していない人（スクリプトプロパティ STRIPE_KEY がある時だけ）
  *  - 休会のまま1年を過ぎた人（退会にするか決める）
@@ -31,6 +35,7 @@ const OPS_KPI = {
   FILE_PROP: 'KPI_FILE_ID',
   TEST_PROP: 'OPS_TEST_KPI_ID',
   STRIPE_PROP: 'STRIPE_KEY',
+  BILL_HEAD: '次の支払い日', // 受講の右端の列（毎晩、Stripe の次の請求日を書く）
   TAB: 'v3.1',
   FROM: 202612,          // この月の欄から自動で書く（2026/11 までは手入力のまま）
   FROM_ROW: { forms: 202611, mrrOs: 202611 }, // 行ごとに早く始めるもの（11月の申込数・海外の人数は台帳からしか出せないため）
@@ -77,8 +82,65 @@ function opsKpiSetStripeKey() {
 
 /** 毎晩（opsDaily から）。失敗しても台帳のほかの処理は止めない */
 function opsKpiDaily_() {
-  if (new Date().getDate() !== 1) return; // 書くのは毎月1日だけ（途中で見たい時はメニュー「KPI を今すぐ書く」）
+  // 受講の「次の支払い日」は毎晩（変わった所だけ書く）
+  const lock = LockService.getDocumentLock();
+  if (lock.tryLock(30000)) {
+    try { opsKpiBillingDates_(); } catch (err) { console.error('次の支払い日: ' + (err && err.message || err)); } finally { lock.releaseLock(); }
+  }
+  if (new Date().getDate() !== 1) return; // KPI を書くのは毎月1日だけ（途中で見たい時はメニュー「KPI を今すぐ書く」）
   try { opsKpiRun_(); } catch (err) { console.error('KPI: ' + (err && err.message || err)); }
+}
+
+/** 受講の「次の支払い日」を今すぐ書く（エディタの関数の一覧から実行する。メニューには出さない） */
+function opsKpiBillingDatesNow() {
+  const n = opsKpiBillingDates_();
+  SpreadsheetApp.getActiveSpreadsheet().toast(n === null ? 'Stripe のキーが無いので書いていません' : '次の支払い日：' + n + '件を書き直しました', '次の支払い日', 8);
+}
+
+
+/* ======================= 受講の「次の支払い日」 ======================= */
+
+/**
+ * 日本生の受講の行の右端「次の支払い日」に、Stripe のサブスクの次の請求日を書く（欠席のキャンセルをどの支払いから引くかを決めるため）。
+ *  - 生徒_JP の「Email」「別のメアド」と、Stripe の顧客のメールを照らす。一時停止中のサブスクは見ない。同じ人に2つあれば早いほう
+ *  - 書くのは、今も続いている行（最終日が空か今日以降）だけ。終わった行には触らない
+ *  - 前と同じなら書かない。Stripe に無い人・一時停止中は空にする
+ *  - 月額などほかの値は書かない（台帳に要らないものを増やさない。2026-12-08 ユーザー）
+ * 戻り値：書き直したセルの数。キーが無ければ null
+ */
+function opsKpiBillingDates_() {
+  const subs = opsKpiStripeSubs_();
+  if (!subs) return null;
+  const next = {}; // メール → 次の請求日（yyyymmdd）
+  subs.filter(x => !x.paused && x.email && x.next).forEach(x => {
+    if (!next[x.email] || x.next < next[x.email]) next[x.email] = x.next;
+  });
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(OPS.SHEET_ENROLL);
+  if (!sheet) return 0;
+  let head = opsHead_(sheet);
+  if (head.indexOf(OPS_KPI.BILL_HEAD) === -1) {
+    sheet.getRange(1, head.length + 1).setValue(OPS_KPI.BILL_HEAD).setFontWeight('bold').setBackground(OPS_COLOR.head)
+      .setNote('Stripe の次の請求日（日本生・毎晩23時に OpsKpi.gs が書く。変わった時だけ）。欠席のキャンセルをどの支払いから引くかを見る');
+    head = opsHead_(sheet);
+  }
+  const c = head.indexOf(OPS_KPI.BILL_HEAD) + 1;
+  const data = opsData_();
+  const mails = s => [s.email].concat(String(s.email2 || '').split(/[,、\s]+/)).map(m => opsStr_(m).toLowerCase()).filter(Boolean);
+  const cur = sheet.getLastRow() >= 2 ? sheet.getRange(2, c, sheet.getLastRow() - 1, 1).getValues() : [];
+  let n = 0;
+  data.enrolls.forEach(e => {
+    if (!e.st || e.st.region !== 'jp' || (e.end && e.end < data.today)) return;
+    const dates = mails(e.st).map(m => next[m]).filter(Boolean);
+    const want = dates.length ? Math.min.apply(null, dates) : 0;
+    const have = opsKey_((cur[e.row - 2] || [''])[0]) || 0;
+    if (want === have) return;
+    const cell = sheet.getRange(e.row, c);
+    if (want) cell.setValue(new Date(Math.floor(want / 10000), Math.floor(want / 100) % 100 - 1, want % 100)).setNumberFormat('yyyy/mm/dd');
+    else cell.clearContent();
+    n++;
+  });
+  return n;
 }
 
 
@@ -328,7 +390,11 @@ function opsKpiStripeSubs_() {
     const body = JSON.parse(res.getContentText());
     (body.data || []).forEach(s => {
       const c = s.customer || {};
-      out.push({ name: opsStr_(c.name) || opsStr_(c.email) || s.id, email: opsStr_(c.email).toLowerCase(), paused: !!s.pause_collection });
+      // 次の請求日：API の版によってサブスク本体か、品目（items）の current_period_end にある
+      const item = ((s.items || {}).data || [])[0] || {};
+      const end = s.current_period_end || item.current_period_end;
+      out.push({ name: opsStr_(c.name) || opsStr_(c.email) || s.id, email: opsStr_(c.email).toLowerCase(), paused: !!s.pause_collection,
+        next: end ? Number(Utilities.formatDate(new Date(end * 1000), OPS.TZ, 'yyyyMMdd')) : 0 });
     });
     if (!body.has_more || !body.data.length) break;
     after = body.data[body.data.length - 1].id;

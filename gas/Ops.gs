@@ -260,11 +260,21 @@ function opsAddToEnroll_() {
   const nk = head.indexOf('Display name') !== -1 ? 'Display name' : '名前';
   const values = picked.map(r => head.map(h =>
     h === '生徒ID' ? opsStr_(r['生徒ID']) : h === nk ? (opsStr_(r['Display name']) || opsStr_(r['名前'])) : ''));
-  const start = es.getLastRow() + 1;
+  // 最後の行は「生徒ID」の列で数える（「送った」のチェックボックスは空の行でも FALSE が入っていて、getLastRow が999行目になる。12/9 1000行目に入った）
+  const start = opsLastRowBy_(es, '生徒ID') + 1;
   es.getRange(start, 1, values.length, head.length).setValues(values);
   es.activate();
   es.getRange(start, head.indexOf('クラス') + 1).activate();
   ss.toast(values.length + '人を受講に足しました。クラスと開始日を選んでください（席番号は5分以内に入ります）', '受講', 6);
+}
+
+/** その列に値が入っている一番下の行（見出しだけなら1）。列が無ければ getLastRow */
+function opsLastRowBy_(sheet, name) {
+  const c = opsHead_(sheet).indexOf(name) + 1, n = sheet.getLastRow();
+  if (!c || n < 2) return n;
+  const v = sheet.getRange(2, c, n - 1, 1).getValues();
+  for (let i = v.length - 1; i >= 0; i--) if (opsStr_(v[i][0])) return i + 2;
+  return 1;
 }
 
 /**
@@ -274,9 +284,11 @@ function opsAddToEnroll_() {
  */
 function opsSortEnroll_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet(), es = ss.getSheetByName(OPS.SHEET_ENROLL);
-  if (!es || es.getLastRow() < 3) return;
+  if (!es) return;
+  const last = opsLastRowBy_(es, '生徒ID'); // チェックボックスの FALSE だけの行は並べ替えない
+  if (last < 3) return;
   const head = opsHead_(es), ix = h => head.indexOf(h);
-  const range = es.getRange(2, 1, es.getLastRow() - 1, head.length);
+  const range = es.getRange(2, 1, last - 1, head.length);
   const values = range.getValues();
   const GREY = '#9aa0a6', BLACK = '#000000';
   const isGrey = c => String(c).toLowerCase() === GREY;

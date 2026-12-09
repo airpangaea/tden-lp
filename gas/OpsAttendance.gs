@@ -28,16 +28,16 @@ const OPS_ATT = {
   DONE: 'OPS_ATT_DONE',    // 送った声かけ {生徒ID|クラス: 印}（同じものを出し直さない）
   // 文面。{name} 呼び名、{dates} 休んだ日、{att}/{total} 出席の数、{next} 次の授業の文（無ければ空）
   MSG: {
-    under: "Hi {name},\nWe've noticed that you have joined only {att} of {total} classes so far, and this low attendance rate does not meet our expectations.\n\n{next}If this continues, it might affect your progress certificate.\n\n{help}",
+    under: "Hi {name},\nWe've noticed that you have joined only {att} of {total} classes so far, and this low attendance rate does not meet our expectations.\n\nIf this continues, it might affect your progress certificate. {next}\n\n{help}",
     two: "Hi {name}! We missed you in the last two classes ({dates}). Is everything okay?{next} If something has come up, just let me know.",
-    onemore: "Hi {name},\nWe've noticed that you have joined {att} of {total} classes so far, and this attendance rate is lower than we expect.\n\n{next}If you miss more classes, it might affect your progress certificate.\n\n{help}",
+    onemore: "Hi {name},\nWe've noticed that you have joined {att} of {total} classes so far, and this attendance rate is lower than we expect.\n\nIf you miss more classes, it might affect your progress certificate. {next}\n\n{help}",
     last: "Hi {name}! We missed you in class on {dates}. Hope everything is okay!{next}",
   },
   // under・onemore の結び（時間が合わないならクラス移動も）
   HELP: "If something is making it difficult to join this class regularly, please let me know. We might be able to consider moving you to another class. Thank you.",
   NEXT: " We'd love to see you in the next class on {date}.",
-  NEXT_STRICT: "From your next class on {date}, please attend regularly. ",
-  NEXT_NONE: "Please attend regularly from now on. ",
+  NEXT_STRICT: "From your next class on {date}, please attend regularly.",
+  NEXT_NONE: "Please attend regularly from now on.",
   LABEL: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回', last: '前回欠席' },          // セルに出す短い名前
   LONG: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回で50%未満', last: '前回欠席（クラスの半分以上が欠席）' }, // メール用
 };

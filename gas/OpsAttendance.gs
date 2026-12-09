@@ -28,12 +28,16 @@ const OPS_ATT = {
   DONE: 'OPS_ATT_DONE',    // 送った声かけ {生徒ID|クラス: 印}（同じものを出し直さない）
   // 文面。{name} 呼び名、{dates} 休んだ日、{att}/{total} 出席の数、{next} 次の授業の文（無ければ空）
   MSG: {
-    under: "Hi {name}! This is Go from TOMODACHI English. You've joined {att} of {total} classes so far this term. To get the progress certificate at the end of the term, students need to join at least half of the classes.{next} If something has come up, just let me know.",
-    two: "Hi {name}! This is Go from TOMODACHI English. We missed you in the last two classes ({dates}). Is everything okay?{next} If something has come up, just let me know.",
-    onemore: "Hi {name}! This is Go from TOMODACHI English. You've joined {att} of {total} classes so far this term. To get the progress certificate at the end of the term, students need to join at least half of the classes, so please try not to miss the next one.{next}",
-    last: "Hi {name}! This is Go from TOMODACHI English. We missed you in class on {dates}. Hope everything is okay!{next}",
+    under: "Hi {name},\n\nYour attendance this term is low: you have joined only {att} of {total} classes so far, and this does not meet our expectations.\n\n{next}If this continues, it might affect your progress certificate.\n\n{help}",
+    two: "Hi {name}! We missed you in the last two classes ({dates}). Is everything okay?{next} If something has come up, just let me know.",
+    onemore: "Hi {name},\n\nYou have joined {att} of {total} classes so far this term, which is lower than we expect.\n\n{next}If you miss more classes, it might affect your progress certificate.\n\n{help}",
+    last: "Hi {name}! We missed you in class on {dates}. Hope everything is okay!{next}",
   },
+  // under・onemore の結び（時間が合わないならクラス移動も）
+  HELP: "If something is making it difficult to join, please let me know. If it is hard for you to attend regularly at this time, please tell me, and we can consider moving you to another class.",
   NEXT: " We'd love to see you in the next class on {date}.",
+  NEXT_STRICT: "From your next class on {date}, please attend regularly.\n\n",
+  NEXT_NONE: "Please attend regularly from now on.\n\n",
   LABEL: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回', last: '前回欠席' },          // セルに出す短い名前
   LONG: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回で50%未満', last: '前回欠席（クラスの半分以上が欠席）' }, // メール用
 };
@@ -218,11 +222,14 @@ function opsAttendCall_(display) {
 
 function opsAttendText_(kind, name, missed, att, total, next) {
   const md = k => OPS_MONTHS[Math.floor(k / 100) % 100 - 1] + ' ' + (k % 100);
+  const strict = kind === 'under' || kind === 'onemore';
+  const nextText = next ? (strict ? OPS_ATT.NEXT_STRICT : OPS_ATT.NEXT).replace('{date}', md(next)) : (strict ? OPS_ATT.NEXT_NONE : '');
   return OPS_ATT.MSG[kind]
     .replace('{name}', opsAttendCall_(name))
     .replace('{dates}', missed.map(md).join(' and '))
     .replace('{att}', att).replace('{total}', total)
-    .replace('{next}', next ? OPS_ATT.NEXT.replace('{date}', md(next)) : '');
+    .replace('{next}', nextText)
+    .replace('{help}', OPS_ATT.HELP);
 }
 
 /** WhatsApp の番号（国番号つきの数字だけ）。Code.gs の waLink_ と同じ考え方 */

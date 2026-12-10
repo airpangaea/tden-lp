@@ -9,11 +9,11 @@
  *       受講の開始日より前の週も数えない
  *  3. 次のどれかに当たった生徒の、受講のそのクラスの行の「声かけ」列に、英語の文面入りで WhatsApp を開くリンクを出す
  *       ・直近の授業2回を続けて欠席
- *       ・このタームの出席率が50%未満（数えた週が3回以上。50%未満は認定証が出ない）
- *       ・ちょうど50%で、次に休むと50%未満になる（あと1回）
- *       ・前回の授業で、そのクラスの海外生の出席が半分以下で、その回を休んだ
+ *       ・このタームの出席が半分以下（欠席が出席と同じかそれより多い。数えた週が3回以上の時。例 3回中2回・4回中2回の欠席）
+ *         2026-12-10 ユーザー：「50%未満」と「あと1回」は分けない。どちらも休みすぎで期待に沿っていないので同じ文面
+ *     前回の授業でクラスの海外生の出席が半分以下でも、それだけでは声かけしない（2026-12-10 ユーザー。毎晩の確認のカードで注意だけ出す）
  *     新しい声かけが出たら前のものと入れ替わり、当たらなくなったら消える。1人が2クラスにいれば、それぞれのクラスの行に出る
- *  4. 送ったら人が「送った」にチェック → 5分おきの作り直し（opsRefresh）で「声かけ」のセルのメモに「12/8 送った：あと1回」を足し、
+ *  4. 送ったら人が「送った」にチェック → 5分おきの作り直し（opsRefresh）で「声かけ」のセルのメモに「12/8 送った：半分以下」を足し、
  *     リンクを消して「送信N」にし、チェックを外す。同じ声かけ（次の授業が来るまで）はもう出さない
  *  5. 見張りメール（月曜）にも同じものを出す
  * 送るのはいつも人。CSI には書き込まない。日本生は見ない。
@@ -30,16 +30,14 @@ const OPS_ATT = {
   MSG: {
     under: "Hi {name},\nWe've noticed that you have joined only {att} of {total} classes so far, and this low attendance rate does not meet our expectations.\n\nIf this continues, it might affect your progress certificate. {next}\n\n{help}",
     two: "Hi {name}! We missed you in the last two classes ({dates}). Is everything okay?{next} If something has come up, just let me know.",
-    onemore: "Hi {name},\nWe've noticed that you have joined {att} of {total} classes so far, and this attendance rate is lower than we expect.\n\nIf you miss more classes, it might affect your progress certificate. {next}\n\n{help}",
-    last: "Hi {name}! We missed you in class on {dates}. Hope everything is okay!{next}",
   },
-  // under・onemore の結び（時間が合わないならクラス移動も）
+  // under の結び（時間が合わないならクラス移動も）
   HELP: "If something is making it difficult to join this class regularly, please let me know. We might be able to consider moving you to another class. Thank you.",
   NEXT: " We'd love to see you in the next class on {date}.",
   NEXT_STRICT: "From your next class on {date}, please attend regularly.",
   NEXT_NONE: "Please attend regularly from now on.",
-  LABEL: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回', last: '前回欠席' },          // セルに出す短い名前
-  LONG: { under: '50%未満', two: '2回続けて欠席', onemore: 'あと1回で50%未満', last: '前回欠席（クラスの半分以上が欠席）' }, // メール用
+  LABEL: { under: '出席が半分以下', two: '2回続けて欠席' },          // セルに出す短い名前
+  LONG: { under: '出席が半分以下', two: '2回続けて欠席' }, // メール用
 };
 
 /** メニューから */
@@ -140,12 +138,10 @@ function opsAttendClass_(tab, cls, members, today) {
     const att = seq.filter(o => o.x === 'o').length, total = seq.length;
     const lastTwo = seq.slice(-2);
     let kind = '';
-    if (total >= OPS_ATT.MIN_WEEKS && att * 2 < total) kind = 'under';
+    if (total >= OPS_ATT.MIN_WEEKS && att * 2 <= total) kind = 'under';
     else if (lastTwo.length === 2 && lastTwo.every(o => o.x === 'x')) kind = 'two';
-    else if (total >= OPS_ATT.MIN_WEEKS && att * 2 === total) kind = 'onemore';
-    else if (classLow && p.marks[lastIdx] === 'x') kind = 'last';
     if (!kind) return;
-    const missed = kind === 'two' ? lastTwo.map(o => o.key) : kind === 'last' ? [g.weeks[lastIdx].key] : [];
+    const missed = kind === 'two' ? lastTwo.map(o => o.key) : [];
     out.push({
       sid: p.m.sid, seat: p.m.seat, name: p.m.name, kind,
       label: OPS_ATT.LABEL[kind],
@@ -222,7 +218,7 @@ function opsAttendCall_(display) {
 
 function opsAttendText_(kind, name, missed, att, total, next) {
   const md = k => OPS_MONTHS[Math.floor(k / 100) % 100 - 1] + ' ' + (k % 100);
-  const strict = kind === 'under' || kind === 'onemore';
+  const strict = kind === 'under';
   const nextText = next ? (strict ? OPS_ATT.NEXT_STRICT : OPS_ATT.NEXT).replace('{date}', md(next)) : (strict ? OPS_ATT.NEXT_NONE : '');
   return OPS_ATT.MSG[kind]
     .replace('{name}', opsAttendCall_(name))

@@ -56,10 +56,12 @@ const CONFIG = {
 
 // 定期実行で読み取るメール（旧GASと同じ条件）
 //  ・Airtableの通知「【TOMODACHI留学・新規申込】」… 海外フォームの申込、またはLPの予備経路（本文の「■ 国:」で振り分け）
-//  ・activo「あなたの団体へ応募が届きました！」… TD-ENの2入口（GAP＝「論理的な英語」／スタンダード＝「マンツーマン」）のみ
+//  ・activo「あなたの団体へ応募が届きました！」… TD-ENのページへの応募だけ。本文に載るページ名の言葉で見分ける
+//    （GAP＝「論理的な英語」／スタンダード＝「マンツーマン」／2026-12-01〜の新ページ＝「オンライン英語留学」。ページを足したら ACTIVO_KEYWORDS に足す）
+const ACTIVO_KEYWORDS = ['論理的な英語', 'マンツーマン', 'オンライン英語留学'];
 const SEARCH_QUERY = 'is:unread (' +
   'subject:"【TOMODACHI留学・新規申込】"' +
-  ' OR (subject:"あなたの団体へ応募が届きました！" ("論理的な英語" OR "マンツーマン"))' +
+  ' OR (subject:"あなたの団体へ応募が届きました！" (' + ACTIVO_KEYWORDS.map(k => '"' + k + '"').join(' OR ') + '))' +
 ')';
 
 // WhatsAppリンク用の国番号（電話番号が 0 始まりの国内表記だった場合に付け替える）
@@ -156,7 +158,7 @@ function processInbox() {
         if (subject.includes('【TOMODACHI留学・新規申込】')) {
           handleAirtableMail_(body, receivedAt);
         } else if (subject.includes('あなたの団体へ応募が届きました！') &&
-                   (body.includes('論理的な英語') || body.includes('マンツーマン'))) {
+                   ACTIVO_KEYWORDS.some(k => body.includes(k))) {
           handleActivoMail_(body, receivedAt);
         } else {
           return; // 対象外は未読のまま残す

@@ -171,7 +171,7 @@ function onOpen() {
 const OPS_MENU_HELP = [
   ['ふだん使う', [
     ['一覧表を今すぐ作り直す', '一覧表（あなた用・Class Structure・スタッフ用の名簿）と席番号・受講の並びを作り直す', '台帳を直した直後にすぐ反映したい時。何もしなくても5分おきに自動で動く'],
-    ['選んだ生徒を受講に追加', '生徒_JP／生徒_海外で選んだ行の生徒を、受講の一番下に足す', '入会が決まった時・クラスを替わる時。足したらクラスと開始日を選ぶ'],
+    ['選んだ生徒を受講に追加', '生徒_JP／生徒_海外で選んだ行の生徒を、受講の一番下に足す', '入会が決まった時・クラスを替わる時。足したらクラスと開始日を選ぶ。もう受講にいる生徒なら、足す前に確かめる'],
     ['海外生の声かけを作り直す（出席）', 'CSI の欠席を数えて、受講の「声かけ」に WhatsApp のリンクを出す', '出欠が入った直後にすぐ見たい時。毎晩23時に自動で動く。送ったら「送った」にチェック'],
   ]],
   ['Mailchimp（一斉メールの前に）', [
@@ -253,19 +253,76 @@ function opsAddToEnroll_() {
   });
   const byRow = {};
   opsTable_(sh).rows.forEach(r => { byRow[r._row] = r; });
-  const picked = rowNos.sort((a, b) => a - b).map(i => byRow[i]).filter(r => r && opsStr_(r['生徒ID']));
+  let picked = rowNos.sort((a, b) => a - b).map(i => byRow[i]).filter(r => r && opsStr_(r['生徒ID']));
   if (!picked.length) throw new Error('生徒IDのある行を選んでください（手で足したばかりの生徒は、生徒IDが入るまで5分ほど待つ）');
   const es = ss.getSheetByName(OPS.SHEET_ENROLL);
-  const head = opsHead_(es);
-  const nk = head.indexOf('Display name') !== -1 ? 'Display name' : '名前';
-  const values = picked.map(r => head.map(h =>
-    h === '生徒ID' ? opsStr_(r['生徒ID']) : h === nk ? (opsStr_(r['Display name']) || opsStr_(r['名前'])) : ''));
-  // 最後の行は「生徒ID」の列で数える（「送った」のチェックボックスは空の行でも FALSE が入っていて、getLastRow が999行目になる。12/9 1000行目に入った）
-  const start = opsLastRowBy_(es, '生徒ID') + 1;
-  es.getRange(start, 1, values.length, head.length).setValues(values);
-  es.activate();
-  es.getRange(start, head.indexOf('クラス') + 1).activate();
-  ss.toast(values.length + '人を受講に足しました。クラスと開始日を選んでください（席番号は5分以内に入ります）', '受講', 6);
+  const label = r => opsStr_(r['Display name']) || opsStr_(r['名前']) || opsStr_(r['生徒ID']);
+  // もう受講にいる生徒は、クラスを替わる時・2つ目のクラスの時だけ足す（2026-12-12 同じ生徒が同じクラスに2行入った）
+  const now = opsEnrollNow_(opsTable_(es).rows, opsTodayKey_());
+  const again = picked.filter(r => now.classes[opsStr_(r['生徒ID'])] && !now.waiting[opsStr_(r['生徒ID'])]);
+  if (again.length) {
+    const ui = SpreadsheetApp.getUi();
+    const ans = ui.alert('もう受講に入っている生徒です',
+      again.map(r => '・' + label(r) + '：' + now.classes[opsStr_(r['生徒ID'])].join('、')).join('\n') +
+      '\n\nクラスを替わる時・2つ目のクラスを足す時だけ「はい」を押してください。\n「いいえ」なら、この生徒は足しません。', ui.ButtonSet.YES_NO);
+    if (ans !== ui.Button.YES) picked = picked.filter(r => again.indexOf(r) === -1);
+  }
+  if (!picked.length) { ss.toast('受講には何も足していません', '受講', 6); return; }
+  // 続けて2回押しても2行にならないよう、1つずつ動かし、書く直前にもう一度見る（5分おきの並べ替えとも重ならない）
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(20000)) throw new Error('一覧表を作り直している途中です。少し待ってから、もう一度押してください');
+  try {
+    const head = opsHead_(es), clsCol = head.indexOf('クラス') + 1;
+    const waiting = opsEnrollNow_(opsTable_(es).rows, opsTodayKey_()).waiting;
+    const skip = picked.filter(r => waiting[opsStr_(r['生徒ID'])]), adds = picked.filter(r => !waiting[opsStr_(r['生徒ID'])]);
+    const skipText = skip.length ? skip.map(label).join('、') + ' は、クラスがまだ空の行がもうあるので足していません。その行でクラスを選んでください' : '';
+    es.activate();
+    if (!adds.length) {
+      es.getRange(waiting[opsStr_(skip[0]['生徒ID'])], clsCol).activate();
+      ss.toast(skipText, '受講', 10);
+      return;
+    }
+    const nk = head.indexOf('Display name') !== -1 ? 'Display name' : '名前';
+    const values = adds.map(r => head.map(h =>
+      h === '生徒ID' ? opsStr_(r['生徒ID']) : h === nk ? (opsStr_(r['Display name']) || opsStr_(r['名前'])) : ''));
+    // 最後の行は「生徒ID」の列で数える（「送った」のチェックボックスは空の行でも FALSE が入っていて、getLastRow が999行目になる。12/9 1000行目に入った）
+    const start = opsLastRowBy_(es, '生徒ID') + 1;
+    es.getRange(start, 1, values.length, head.length).setValues(values);
+    SpreadsheetApp.flush();
+    es.getRange(start, clsCol).activate();
+    ss.toast(values.length + '人を受講に足しました。クラスと開始日を選んでください（席番号は5分以内に入ります）' + (skipText ? '\n' + skipText : ''), '受講', 8);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** 受講の今：classes＝生徒ID→続いているクラス（最終日が過ぎていない行）、waiting＝生徒ID→クラスがまだ空の行の番号 */
+function opsEnrollNow_(rows, today) {
+  const classes = {}, waiting = {};
+  rows.forEach(r => {
+    const id = opsStr_(r['生徒ID']), cls = opsStr_(r['クラス']), end = opsKey_(r['最終日']);
+    if (!id) return;
+    if (!cls) { if (!waiting[id]) waiting[id] = r._row; return; }
+    if (end && end < today) return;
+    if ((classes[id] = classes[id] || []).indexOf(cls) === -1) classes[id].push(cls);
+  });
+  return { classes, waiting };
+}
+
+/**
+ * 同じ生徒・同じクラスで、期間が重なる2つ目からの行（行番号 → true）。席番号の小さい行・上の行を正とする。
+ * 去ったあとに戻ってきた行（最終日のあとに開始日）は重ならないので、重複にしない
+ */
+function opsDupRows_(rows) {
+  const kept = {}, dup = {};
+  rows.filter(r => opsStr_(r['生徒ID']) && opsStr_(r['クラス']))
+    .sort((a, b) => (opsSeatNo_(a['席番号']) || 99) - (opsSeatNo_(b['席番号']) || 99) || a._row - b._row)
+    .forEach(r => {
+      const k = opsStr_(r['生徒ID']) + '|' + opsStr_(r['クラス']), span = opsSpan_(r['開始日'], r['最終日']);
+      if ((kept[k] || []).some(p => opsOverlap_(p, span))) dup[r._row] = true;
+      else (kept[k] = kept[k] || []).push(span);
+    });
+  return dup;
 }
 
 /** その列に値が入っている一番下の行（見出しだけなら1）。列が無ければ getLastRow */
@@ -463,13 +520,16 @@ function opsData_() {
     });
   });
   const enrollSheet = ss.getSheetByName(OPS.SHEET_ENROLL);
-  const enrolls = enrollSheet ? opsTable_(enrollSheet).rows.map(opsEnroll_).filter(e => e.sid || e.cls) : [];
+  // 二重に入った行は、一覧表・人数・KPI などに数えない（見張りメールにだけ出す）
+  const enrollRows = enrollSheet ? opsTable_(enrollSheet).rows : [], dupRow = opsDupRows_(enrollRows);
+  const enrolls = enrollRows.filter(r => !dupRow[r._row]).map(opsEnroll_).filter(e => e.sid || e.cls);
+  const enrollDups = enrollRows.filter(r => dupRow[r._row]).map(opsEnroll_);
   enrolls.forEach(e => { e.st = byId[e.sid] || null; });
   const teacherSheet = ss.getSheetByName(OPS.SHEET_TEACHERS);
   return {
     classes: opsTable_(sheetOf(OPS.SHEET_CLASSES)).rows.map(opsClass_).filter(c => c.id),
     teachers: teacherSheet ? opsTable_(teacherSheet).rows.map(opsTeacher_).filter(t => t.name) : [],
-    students, enrolls,
+    students, enrolls, enrollDups,
     today: opsTodayKey_(),
     link,
   };
@@ -1368,8 +1428,14 @@ function opsFillDefaults_() {
       const st = opsStr_(who.r['ステータス']);
       return opsHoldsSeatStatus_(st, who.region, opsKey_(r['開始日'])) || (st === '退会' && !!end);
     };
+    // 同じ生徒が同じクラスに2行ある時、2つ目の行は席を取らず「JP-重複」「ID-重複」と出す（その行を削除すればよい）
+    const dupRow = opsDupRows_(t.rows);
     if (t.col['席番号'] !== undefined) {
-      opsAssignSeats_(t.rows, r => (byId[opsStr_(r['生徒ID'])] || {}).region, holdsSeat)
+      t.rows.filter(r => dupRow[r._row]).forEach(r => {
+        const mark = ((byId[opsStr_(r['生徒ID'])] || {}).region === 'intl' ? 'ID-' : 'JP-') + '重複';
+        if (opsStr_(r['席番号']) !== mark) t.sheet.getRange(r._row, t.col['席番号'] + 1).setValue(mark);
+      });
+      opsAssignSeats_(t.rows.filter(r => !dupRow[r._row]), r => (byId[opsStr_(r['生徒ID'])] || {}).region, holdsSeat)
         .forEach(([r, seat]) => t.sheet.getRange(r._row, t.col['席番号'] + 1).setValue(seat));
     }
     // 列名「名前」は「Display name」に変える（中身は生徒シートの Display name）
@@ -1380,7 +1446,7 @@ function opsFillDefaults_() {
       if (!who) return;
       const name = opsStr_(who.r['Display name']) || opsStr_(who.r['名前']);
       if (t.col[nk] !== undefined && name && opsStr_(r[nk]) !== name) t.sheet.getRange(r._row, t.col[nk] + 1).setValue(name);
-      if (isLive(r)) (classesOf[opsStr_(r['生徒ID'])] = classesOf[opsStr_(r['生徒ID'])] || []).push(opsStr_(r['クラス']));
+      if (isLive(r) && !dupRow[r._row]) (classesOf[opsStr_(r['生徒ID'])] = classesOf[opsStr_(r['生徒ID'])] || []).push(opsStr_(r['クラス']));
     });
   }
   // 手で足した生徒の生徒IDが空なら、次の番号を入れる（Code.gs の申込と番号がぶつからないよう、Code.gs と同じロックを取る）
@@ -1569,6 +1635,8 @@ function opsWatchItems_(data) {
     if (hit) dup.push(e.cls + ' ' + e.seat + '：' + hit.st.name + ' と ' + e.st.name);
     (seen[k] = seen[k] || []).push(e);
   });
+  add('同じ生徒が同じクラスに2行ある（席番号が「重複」の行を、受講から行ごと削除する）',
+    (data.enrollDups || []).map(e => e.cls + '：' + e.name + '（' + e.sid + '）'));
   add('同じ席番号の生徒が2人いる（受講の席番号を直す）', dup);
   add('ダッシュボードの共有を変えられなかった（そのファイルの編集者か、Drive の共有の設定を確かめる）', opsDashErrors_(data));
   // Mailchimp のタグのずれ（OpsMailchimp.gs を貼って API キーを入れた時だけ）
